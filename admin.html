@@ -230,11 +230,12 @@ code{background:var(--bg);padding:2px 6px;border-radius:6px;font-size:12px;word-
     <div class="grid">
       <label class="full">พนักงาน<select id="lEmp"></select></label>
       <label>ประเภทการลา<select id="lType"></select></label>
-      <label id="lOtherBox">ระบุ (อื่นๆ)<input id="lOther"></label>
+      <label>ช่วงเวลา<select id="lPType"><option value="full">เต็มวัน</option><option value="morning">ครึ่งวันเช้า (08:00-12:00)</option><option value="afternoon">ครึ่งวันบ่าย (13:00-17:00)</option><option value="hours">ระบุเวลา (ลาเป็นชั่วโมง)</option></select><input type="hidden" id="lPeriod"></label>
+      <label id="lOtherBox" class="full">ระบุ (อื่นๆ)<input id="lOther"></label>
       <label>ตั้งแต่วันที่<input type="date" id="lStart"><span class="sub" id="lStartBE"></span></label>
       <label>ถึงวันที่<input type="date" id="lEnd"><span class="sub" id="lEndBE"></span></label>
-      <label>ช่วงเวลา<input id="lPeriod" list="periodList" placeholder="เต็มวัน"></label>
-      <label>จำนวนวัน <span class="sub" id="lAuto"></span><input type="number" id="lDays" step="0.25" min="0"></label>
+      <label id="lTimeBox" class="full hidden" style="flex-direction:row;align-items:center;gap:8px;flex-wrap:wrap">ตั้งแต่เวลา <select id="lTFrom" style="width:auto"></select> ถึง <select id="lTTo" style="width:auto"></select> <span class="sub" id="lHrs"></span></label>
+      <label>จำนวนวัน <span class="sub" id="lAuto"></span><input type="number" id="lDays" step="0.01" min="0"></label>
       <label class="full">สาเหตุ<textarea id="lReason" rows="2"></textarea></label>
       <label>เบอร์ติดต่อ<input id="lPhone"></label>
       <label style="flex-direction:row;align-items:center;gap:8px;margin-top:20px"><input type="checkbox" id="lHip" class="chk"> บันทึกลง HIP แล้ว</label>
@@ -253,7 +254,7 @@ code{background:var(--bg);padding:2px 6px;border-radius:6px;font-size:12px;word-
     <button class="btn" id="lSave" onclick="saveLeave()">บันทึก</button>
   </div>
 </dialog>
-<datalist id="periodList"><option>เต็มวัน</option><option>ครึ่งวันเช้า (08:00-12:00)</option><option>ครึ่งวันบ่าย (13:00-17:00)</option></datalist>
+
 
 <!-- แก้ไข/เพิ่มพนักงาน -->
 <dialog id="dlgEmp">
@@ -543,18 +544,50 @@ async function setFlag(no, el, field){
 /* ---------- dialog ใบลา ---------- */
 const holMap = () => { const m={}; D.holidays.forEach(h=>m[h.date]=1); return m; };
 function workDays(s,e){ if(!s||!e||e<s) return 0; const hm=holMap(); let n=0; const d=new Date(s+'T00:00:00Z'), end=new Date(e+'T00:00:00Z'); while(d<=end){ const iso=d.toISOString().slice(0,10); if(d.getUTCDay()!==0 && !hm[iso]) n++; d.setUTCDate(d.getUTCDate()+1);} return n; }
+/* ช่วงเวลาลา: เต็มวัน / ครึ่งเช้า / ครึ่งบ่าย / ระบุเวลา (ลาเป็นชั่วโมง) — เก็บเป็นข้อความแบบเดียวกับฟอร์มพนักงาน */
+(() => { const t = []; for (let h = 7; h <= 18; h++) ['00','30'].forEach(m => { if (!(h === 18 && m === '30')) t.push(String(h).padStart(2,'0') + ':' + m); });
+  $('lTFrom').innerHTML = t.map(x => `<option>${x}</option>`).join(''); $('lTTo').innerHTML = t.map(x => `<option>${x}</option>`).join(''); })();
+const toMin = t => { const [h,m] = t.split(':'); return +h*60 + +m; };
+function leaveMins(){ const f = toMin($('lTFrom').value), t = toMin($('lTTo').value); return t - f - Math.max(0, Math.min(t,780) - Math.max(f,720)); }   // หักพักเที่ยง 12:00-13:00
+function setPeriod(p){
+  p = p || 'เต็มวัน';
+  const m = p.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+  const pad = (h, mm) => String(h).padStart(2,'0') + ':' + mm;
+  if (/^ครึ่งวันเช้า/.test(p)) $('lPType').value = 'morning';
+  else if (/^ครึ่งวันบ่าย/.test(p)) $('lPType').value = 'afternoon';
+  else if (m) { $('lPType').value = 'hours'; $('lTFrom').value = pad(+m[1], m[2]); $('lTTo').value = pad(+m[3], m[4]); }
+  else $('lPType').value = 'full';
+  if ($('lPType').value === 'hours' && !m) { $('lTFrom').value = '08:00'; $('lTTo').value = '10:00'; }
+  syncPeriod();
+}
+function periodText(){
+  const t = $('lPType').value;
+  if (t === 'morning') return 'ครึ่งวันเช้า (08:00-12:00)';
+  if (t === 'afternoon') return 'ครึ่งวันบ่าย (13:00-17:00)';
+  if (t === 'hours') return $('lTFrom').value + '-' + $('lTTo').value + ' (' + num(Math.max(0, leaveMins()) / 60) + ' ชม.)';
+  return 'เต็มวัน';
+}
+function syncPeriod(){
+  const t = $('lPType').value, one = t !== 'full';
+  $('lTimeBox').classList.toggle('hidden', t !== 'hours');
+  $('lEnd').disabled = one;                       // ลาครึ่งวัน / เป็นชั่วโมง = วันเดียว
+  if (one) $('lEnd').value = $('lStart').value;
+  $('lPeriod').value = periodText();
+}
 function autoDays(){
-  const s=$('lStart').value, e=$('lEnd').value, p=$('lPeriod').value;
+  const s=$('lStart').value, e=$('lEnd').value, t=$('lPType').value;
   $('lStartBE').textContent = be(s); $('lEndBE').textContent = be(e);
   const w = workDays(s,e);
-  let a = /^ครึ่งวัน/.test(p) ? 0.5 : w;
-  const m = p.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
-  if (m && !/^ครึ่งวัน/.test(p)){ const f=+m[1]*60+ +m[2], t=+m[3]*60+ +m[4]; const mins=t-f-Math.max(0,Math.min(t,780)-Math.max(f,720)); if(mins>0) a=Math.min(1,Math.round(mins/60/D.rules.hoursPerDay*100)/100); }
-  $('lAuto').textContent = '(คำนวณได้ ' + num(a) + ' วัน)';
+  let a = w;
+  if (t === 'morning' || t === 'afternoon') a = w ? 0.5 : 0;
+  if (t === 'hours'){ const mins = leaveMins(); a = mins > 0 && w ? Math.min(1, Math.round(mins/60/D.rules.hoursPerDay*100)/100) : 0;
+    $('lHrs').textContent = mins > 0 ? '= ' + num(mins/60) + ' ชม. (หักพักเที่ยงแล้ว)' : 'เวลาไม่ถูกต้อง'; }
+  $('lAuto').textContent = '(คำนวณได้ ' + num(a) + ' วัน)' + (!w && s ? ' — วันหยุด' : '');
   return a;
 }
-['lStart','lEnd','lPeriod'].forEach(id => $(id).addEventListener('input', () => {
+['lStart','lEnd','lPType','lTFrom','lTTo'].forEach(id => $(id).addEventListener(id==='lStart'||id==='lEnd' ? 'input' : 'change', () => {
   if (id==='lStart' && (!$('lEnd').value || $('lEnd').value < $('lStart').value)) $('lEnd').value = $('lStart').value;
+  syncPeriod();
   $('lDays').value = autoDays();
 }));
 $('lType').onchange = () => $('lOtherBox').classList.toggle('hidden', $('lType').value!=='อื่นๆ');
@@ -567,7 +600,7 @@ function openLeave(no){
   $('lEmp').innerHTML = '<option value="">— เลือกพนักงาน —</option>' + D.employees.map(e => `<option value="${e.id}">${esc(e.name)} (${esc(e.nick)}) · ${esc(e.dept)}${e.status==='ลาออก'?' [ลาออก]':''}</option>`).join('');
   $('lType').innerHTML = '<option value="">— เลือก —</option>' + D.types.map(t=>`<option>${esc(t)}</option>`).join('');
   $('lEmp').value = l.empId; $('lType').value = l.type; $('lOther').value = l.typeOther||'';
-  $('lStart').value = l.start; $('lEnd').value = l.end; $('lPeriod').value = l.period; $('lDays').value = l.days;
+  $('lStart').value = l.start; $('lEnd').value = l.end; setPeriod(l.period); $('lDays').value = l.days;
   $('lReason').value = l.reason; $('lPhone').value = l.phone; $('lNote').value = l.note||''; $('lHip').checked = !!l.hip; $('lMed').checked = !!l.medCert;
   $('lNotify').checked = false;
   $('lOtherBox').classList.toggle('hidden', l.type!=='อื่นๆ');
@@ -580,9 +613,11 @@ function openLeave(no){
 
 async function saveLeave(){
   const leave = { no:editNo, empId:$('lEmp').value, type:$('lType').value, typeOther:$('lOther').value.trim(), start:$('lStart').value, end:$('lEnd').value,
-    period:$('lPeriod').value.trim()||'เต็มวัน', days:$('lDays').value, reason:$('lReason').value.trim(), phone:$('lPhone').value.trim(), note:$('lNote').value.trim(), hip:$('lHip').checked, medCert:$('lMed').checked };
+    period:periodText(), days:$('lDays').value, reason:$('lReason').value.trim(), phone:$('lPhone').value.trim(), note:$('lNote').value.trim(), hip:$('lHip').checked, medCert:$('lMed').checked };
   if (!leave.empId) return msg('lMsg','กรุณาเลือกพนักงาน');
   if (!leave.type) return msg('lMsg','กรุณาเลือกประเภทการลา');
+  if ($('lPType').value === 'hours' && leaveMins() <= 0) return msg('lMsg','เวลาลาไม่ถูกต้อง (เวลาสิ้นสุดต้องหลังเวลาเริ่ม)');
+  if ($('lPType').value !== 'full') leave.end = leave.start;
   const b = $('lSave'); b.disabled = true;
   try{
     const r = await api({ action:'saveLeave', leave, notify:$('lNotify').checked });
@@ -667,7 +702,7 @@ function renderAbsences(){
 }
 function absToLeave(empId, d){
   openLeave();
-  $('lEmp').value = empId; $('lStart').value = d; $('lEnd').value = d; $('lPeriod').value = 'เต็มวัน';
+  $('lEmp').value = empId; $('lStart').value = d; $('lEnd').value = d; setPeriod('เต็มวัน');
   $('lReason').value = ''; $('lNote').value = 'บันทึกแทน (ขาดงานตาม HIP)';
   const e = empById(empId); $('lPhone').value = e ? e.phone : '';
   $('lDays').value = autoDays();
@@ -746,7 +781,7 @@ function hipToLeave(empId, d, btn){
   if (type === 'อื่นๆ') $('lOther').value = note;
   $('lReason').value = (note.match(/\((.*)\)/) || [,''])[1] || note;
   $('lNote').value = 'บันทึกจาก HIP Time';
-  if (/ครึ่ง|บ่าย/.test(note)) { $('lPeriod').value = 'ครึ่งวันบ่าย (13:00-17:00)'; $('lDays').value = autoDays(); }
+  if (/ครึ่ง|บ่าย/.test(note)) { setPeriod(/เช้า/.test(note) ? 'ครึ่งวันเช้า' : 'ครึ่งวันบ่าย'); $('lDays').value = autoDays(); }
   $('lHip').checked = true;
 }
 
